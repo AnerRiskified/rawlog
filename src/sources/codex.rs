@@ -2,7 +2,7 @@
 //! archived_sessions when archived); thread names live in session_index.jsonl.
 
 use super::{Calls, read_lines, sig_of, text_of};
-use crate::store::{Batch, Indexer, Res, home, iso_utc};
+use crate::store::{Batch, Indexer, Res, home, iso_utc, strip_injected};
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -162,7 +162,7 @@ fn response_item(v: &Value, ts: &Option<String>, b: &mut Batch, calls: &mut Call
                         .filter_map(|(_, part)| part["text"].as_str())
                         .collect::<Vec<_>>()
                         .join("\n");
-                    b.push(ts, "user", None, text);
+                    b.push(ts, "user", None, strip_injected(&text));
                 }
                 _ => {} // developer and system prompts
             }

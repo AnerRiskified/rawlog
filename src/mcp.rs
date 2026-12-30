@@ -19,6 +19,7 @@ struct Server {
     writer: Arc<Mutex<Connection>>,
     reader: Connection,
     last_sync: Option<Instant>,
+    client_name: String,
 }
 
 pub fn serve() -> Res<()> {
@@ -31,8 +32,9 @@ pub fn serve() -> Res<()> {
         if let Err(e) = store::sync(&mut conn, None, &mut |m| eprintln!("rawlog: {m}")) {
             eprintln!("rawlog: sync: {e}");
         }
+        store::checkpoint_passive(&conn);
     });
-    let mut server = Server { writer, reader, last_sync: None };
+    let mut server = Server { writer, reader, last_sync: None, client_name: String::new() };
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line?;
@@ -53,6 +55,13 @@ pub fn serve() -> Res<()> {
 }
 
 impl Server {
+    /// Clients known to surface server `instructions` to the model do not need cached
+    /// facts repeated a second time inside `cache_fact`'s tool description.
+    fn repeat_cache_in_tool(&self) -> bool {
+        let c = self.client_name.to_ascii_lowercase();
+        !(c.contains("claude") || c.contains("opencode"))
+    }
+
     fn handle(&mut self, msg: &Value) -> Option<Value> {
         // Notifications and replies to us need no answer.
         let id = msg.get("id")?.clone();
@@ -60,6 +69,9 @@ impl Server {
         let params = &msg["params"];
         let result = match method {
             "initialize" => {
+                if let Some(name) = params.pointer("/clientInfo/name").and_then(Value::as_str) {
+                    self.client_name = name.to_owned();
+                }
                 let asked = params["protocolVersion"].as_str().unwrap_or_default();
                 let version = PROTOCOLS.into_iter().find(|v| *v == asked).unwrap_or(PROTOCOLS[0]);
                 json!({
@@ -70,7 +82,7 @@ impl Server {
                 })
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools": tools::list(&self.reader)}),
+            "tools/list" => json!({"tools": tools::list(&self.reader, self.repeat_cache_in_tool())}),
             "tools/call" => self.call(params),
             "resources/list" => json!({"resources": []}),
             "resources/templates/list" => json!({"resourceTemplates": []}),
@@ -114,6 +126,7 @@ impl Server {
             return None;
         }
         let synced = store::sync(&mut conn, Some(Instant::now() + SYNC_BUDGET), &mut |m| eprintln!("rawlog: {m}"));
+        store::checkpoint_passive(&conn);
         self.last_sync = Some(Instant::now());
         match synced {
             Ok(true) => None,

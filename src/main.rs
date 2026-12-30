@@ -19,6 +19,7 @@ rawlog: your coding agents' own session logs as one searchable event log (MCP se
 Usage:
   rawlog                     serve MCP over stdio (agents launch this)
   rawlog sync                index everything new now and print a summary
+  rawlog rebuild-fts         rebuild the FTS5 index cleanly (excluding recall/noise)
   rawlog call <tool> [json]  run one tool from the shell, e.g.
                              rawlog call sessions_search '{\"query\": \"deploy\"}'
 
@@ -26,8 +27,8 @@ Reads Claude Code (~/.claude), Codex (~/.codex), OpenCode (~/.local/share/openco
 and Antigravity (~/.gemini/antigravity-cli, T3 Code providers) logs.
 Config (~/.config/rawlog/config.json, or $RAWLOG_CONFIG) decides which sessions are
 indexed: 'default', per-'agents' and per-'models' ('agent:model') rules with modes
-save/readonly/off, 'model_contains' substring rules, plus 'exclude_sessions' for
-individual ids.
+save/readonly/off, 'model_contains' substring rules, plus 'exclude_sessions',
+'exclude_projects' and 'exclude_titles' glob rules.
 Environment: RAWLOG_DB (index file), RAWLOG_CLAUDE_DIRS (extra Claude config dirs),
 RAWLOG_AGY_DIRS (extra Antigravity data dirs), CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_DATA_HOME.
 ";
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         [] | ["serve"] => mcp::serve(),
         ["sync"] => store::cli_sync(),
+        ["rebuild-fts"] => store::cli_rebuild_fts(),
         ["call", tool] => tools::cli_call(tool, "{}"),
         ["call", tool, json] => tools::cli_call(tool, json),
         ["-V" | "--version"] => {

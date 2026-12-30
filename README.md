@@ -46,16 +46,16 @@ claude mcp add --scope user rawlog -e RAWLOG_CLAUDE_DIRS=$HOME/.claude-work -- ~
 
 | Tool | What it does |
 |---|---|
-| `sessions_list` | Lists sessions, most recent first. Filters: agent, project, title, time range. |
-| `sessions_search` | FTS5 search over every event, ranked by bm25. Supports phrases, `prefix*`, AND/OR/NOT and NEAR. Filters: agent, session, project, event kind, time range. Sorts by relevance, newest or oldest. If FTS5 rejects the query, it searches the quoted words instead; if nothing matches, it searches for any of the words. |
-| `sessions_read` | Prints a session's events verbatim from `from_seq` to `to_seq`. Pass `id#seq` to read around a search hit; a negative `from_seq` counts from the end. |
+| `sessions_list` | Lists sessions, most recent first, including model. Filters: agent, project, title, time range, `include_subagents`. |
+| `sessions_search` | FTS5 search over every event, ranked by kind-weighted BM25 (favoring `user`/`assistant` dialogue over verbose tool outputs) with mild recency boost and a per-session cap (default 3). Supports phrases, `prefix*`, AND/OR/NOT, NEAR and `tool:Name`, auto-quoting punctuation in bare tokens. Filters: agent, session, `exclude_session`, project, event kind, time range. Sorts by relevance, newest or oldest. |
+| `sessions_read` | Prints a session's events verbatim from `from_seq` to `to_seq`. Pass `id#seq` to read around a search hit; a negative `from_seq` counts from the end. Filter with `kinds` (e.g. `["user", "assistant"]`) or `compact: true` to clip verbose tool output. |
 | `sessions_query` | Runs one read-only SQL statement on a read-only connection, with a 15 s time limit. |
 | `cache_fact` | Saves, updates or invalidates an L0 fact. Each fact cites its source events as `session#seq`. |
 
 Every result is capped at 40,000 characters and says how to fetch the rest. The tables available to `sessions_query`:
 
 ```sql
-sessions(id, agent, project, title, started, updated, events, parent)
+sessions(id, agent, project, title, started, updated, events, parent, model)
 events(id, session_id, seq, ts, kind, tool, text)  -- kind: user, assistant, reasoning, tool_call, tool_result, system, recall
 events_fts(text, tool)                             -- FTS5 over events, rowid = events.id
 cache(key, value, refs, created, superseded)
@@ -103,6 +103,7 @@ A fact cached during a session reaches other agents when their next session star
 ```
 rawlog                     serve MCP over stdio (what the agents run)
 rawlog sync                index everything new and print totals
+rawlog rebuild-fts         rebuild the FTS5 index cleanly (excluding recall and ToolSearch noise)
 rawlog call <tool> [json]  run one tool, e.g. rawlog call sessions_search '{"query": "flaky test"}'
 ```
 

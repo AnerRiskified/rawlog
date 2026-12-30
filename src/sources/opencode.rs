@@ -3,7 +3,7 @@
 //! while its tools run, so a session is read up to its first unfinished row.
 
 use super::{STALE, db_sig, open_ro, text_of};
-use crate::store::{Batch, Indexer, Meta, Res, TAIL, data_home, now_ms, utc_ms};
+use crate::store::{Batch, Indexer, Meta, Res, TAIL, data_home, now_ms, strip_injected, utc_ms};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -102,7 +102,7 @@ fn parse(src: &Connection, id: &str, cursor: i64, meta: Meta) -> Res<Batch> {
             continue;
         };
         match kind.as_str() {
-            "user" => b.push(&ts, "user", None, text_of(&data["text"])),
+            "user" => b.push(&ts, "user", None, strip_injected(&text_of(&data["text"]))),
             "synthetic" | "system" => b.push(&ts, "system", None, text_of(&data["text"])),
             "compaction" => b.push(&ts, "system", None, text_of(&data["summary"])),
             "assistant" => {
