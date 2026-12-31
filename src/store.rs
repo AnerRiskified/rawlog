@@ -756,10 +756,10 @@ pub fn cli_rebuild_fts() -> Res<()> {
 pub fn first_line(s: &str) -> &str {
     let mut lines = s.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = lines.next().unwrap_or("");
-    if first.starts_with("[T3 Code:") {
-        if let Some(next) = lines.next() {
-            return clip(next, 120);
-        }
+    if first.starts_with("[T3 Code:")
+        && let Some(next) = lines.next()
+    {
+        return clip(next, 120);
     }
     clip(first, 120)
 }
