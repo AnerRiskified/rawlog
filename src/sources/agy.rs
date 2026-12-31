@@ -4,7 +4,7 @@
 
 use super::{STALE, db_age, db_sig, open_ro};
 use crate::pb;
-use crate::store::{Batch, Ev, Indexer, Meta, Res, TAIL, home, utc_secs};
+use crate::store::{Batch, Ev, Indexer, Meta, Res, TAIL, home, strip_injected, utc_secs};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -131,8 +131,15 @@ fn step(s: &[u8], out: &mut Vec<Ev>) {
         }
     };
     match pb::int(s, &[1]) {
-        // user input
-        Some(14) => push("user", None, pb::text(s, &[19, 2])),
+        // user input (strip harness-injected wrappers like <t3_code_instructions>)
+        Some(14) => {
+            if let Some(raw) = pb::text(s, &[19, 2]) {
+                let clean = strip_injected(raw);
+                if !clean.is_empty() {
+                    out.push(Ev { ts: ts.clone(), kind: "user", tool: None, text: clean });
+                }
+            }
+        }
         // model response: reasoning, visible text, tool calls
         Some(15) => {
             let Some(r) = pb::bytes(s, &[20]) else { return };
