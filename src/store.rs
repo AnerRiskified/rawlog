@@ -512,7 +512,7 @@ fn set_known(conn: &Connection, key: &str, sig: i64, cursor: i64, state: Option<
     Ok(())
 }
 
-fn is_file_io_tool(tool: &str) -> bool {
+pub fn is_file_io_tool(tool: &str) -> bool {
     matches!(
         tool,
         "read_file" | "Read" | "read" | "view_file" | "edit_file" | "Edit" | "write_file" | "Write"

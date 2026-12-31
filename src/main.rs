@@ -5,6 +5,7 @@
 //! from Claude Code, Codex, OpenCode and Antigravity, which the agent searches itself
 //! with SQLite FTS5 and read-only SQL, deferring compression until query time.
 
+mod clean;
 mod mcp;
 mod pb;
 mod sources;
@@ -19,6 +20,8 @@ rawlog: your coding agents' own session logs as one searchable event log (MCP se
 Usage:
   rawlog                     serve MCP over stdio (agents launch this)
   rawlog sync                index everything new now and print a summary
+  rawlog clean [flags]       back up, deduplicate forks, prune trash, rebuild FTS & compact DB
+                             flags: --dry-run, --no-backup, --keep-utility
   rawlog rebuild-fts         rebuild the FTS5 index cleanly (excluding recall/noise)
   rawlog call <tool> [json]  run one tool from the shell, e.g.
                              rawlog call sessions_search '{\"query\": \"deploy\"}'
@@ -39,6 +42,7 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         [] | ["serve"] => mcp::serve(),
         ["sync"] => store::cli_sync(),
+        ["clean", rest @ ..] => clean::cli_clean(rest),
         ["rebuild-fts"] => store::cli_rebuild_fts(),
         ["call", tool] => tools::cli_call(tool, "{}"),
         ["call", tool, json] => tools::cli_call(tool, json),

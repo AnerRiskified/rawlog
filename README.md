@@ -19,6 +19,63 @@ cargo install --git https://github.com/Anerco/rawlog    # or, from a clone: carg
 rawlog sync    # optional: index existing logs now rather than on the first server start
 ```
 
+## Upgrading & migrations
+
+Run these steps on any machine upgrading from an earlier `rawlog` version (or tell your agent: *"update rawlog and handle migrations"*):
+
+1. **Install the latest binary and confirm the version:**
+   ```sh
+   cargo install --git https://github.com/Anerco/rawlog --force
+   rawlog --version
+   ```
+2. **Optional — create or update `~/.config/rawlog/config.json`** to skip ephemeral `/tmp` directories and harness utility sessions on future syncs (see [Configuration](#configuration) below):
+   ```json
+   {
+     "default": "save",
+     "agents": {},
+     "models": {},
+     "model_contains": [],
+     "exclude_sessions": [],
+     "exclude_projects": ["/tmp", "/tmp/*"],
+     "exclude_titles": [
+       "T3 Code generateThreadTitle",
+       "T3 Code generateBranchName",
+       "Generate a title that will help the user*",
+       "You generate concise git branch names*",
+       "<command-name>/usage*",
+       "<command-name>/compact*",
+       "Reply with the single word*",
+       "Reply with: ok"
+     ]
+   }
+   ```
+3. **Preview and run `rawlog clean`** (migrates older DBs in place, automatically creates a verified `0600` online backup `rawlog.db.backup-YYYYMMDD-HHMMSS` next to the DB before touching anything):
+   ```sh
+   rawlog clean --dry-run   # optional: preview what will be deduplicated/pruned
+   rawlog clean             # backs up, deduplicates Claude forks, prunes trash, fixes titles, rebuilds FTS5 & compacts disk
+   ```
+   What `rawlog clean` does automatically (even if you have no `config.json`):
+   - Takes a standalone online SQLite backup (`--no-backup` to skip).
+   - Losslessly deduplicates Claude `forkedFrom` / background-compaction fork chains while preserving every unique post-fork event and linking `parent`.
+   - Removes zero-event ghosts, system-only plugin stubs, sessions matching `config.json` exclusions, and universal `/tmp` / T3 title-gen / branch-gen / `/usage` / `/compact` utility sessions (`--keep-utility` to keep those).
+   - Strips `<t3_code_instructions>`, `<runtime_info>`, and `<system-reminder>` wrappers, fixes boilerplate and `[T3 Code: ...]` delegated titles, and repairs misclassified `recall` tags.
+   - Prunes stale `claude:*` cursors for transcripts already deleted on disk, rebuilds an optimized `events_fts` excluding `recall` and `ToolSearch`, creates secondary indexes (`events_ts`, `events_kind`, `sessions_parent`), verifies `PRAGMA quick_check` and FTS5 `integrity-check`, and swaps cleanly into place.
+4. **Catch up and verify zero warnings:**
+   ```sh
+   rawlog sync
+   ```
+5. **Restart older agent sessions** so long-lived `rawlog` MCP processes from before the upgrade pick up the new binary and release the old unlinked DB file descriptor. Once you're happy with the upgraded index, delete the `.backup-*` file in `~/.local/share/rawlog/` to reclaim its disk space.
+
+## Configuration
+
+Optional file at `~/.config/rawlog/config.json` (or `$RAWLOG_CONFIG`). A missing file saves everything.
+
+- `default`, `agents` (`"claude"`, `"codex"`, `"opencode"`, `"antigravity"`), `models` (`"<agent>:<model>"`), and `model_contains` (`[{"contains": "...", "mode": "off"}]`) accept modes `"save"`, `"readonly"`, or `"off"`.
+- `exclude_sessions` skips exact session IDs.
+- `exclude_projects` and `exclude_titles` accept `*` wildcard globs (e.g. `"/tmp/*"`, `"Generate a title*"`).
+
+Skipped sessions still advance their `sources` cursor so `rawlog sync` does not re-read them on every run.
+
 ## Register with your agents
 
 ```sh
@@ -102,7 +159,9 @@ A fact cached during a session reaches other agents when their next session star
 
 ```
 rawlog                     serve MCP over stdio (what the agents run)
-rawlog sync                index everything new and print totals
+rawlog sync                index everything new, prune stale Claude cursors, and print totals
+rawlog clean [flags]       back up, deduplicate forks, prune trash, rebuild FTS5, and compact DB
+                           flags: --dry-run, --no-backup, --keep-utility
 rawlog rebuild-fts         rebuild the FTS5 index cleanly (excluding recall and ToolSearch noise)
 rawlog call <tool> [json]  run one tool, e.g. rawlog call sessions_search '{"query": "flaky test"}'
 ```
@@ -145,7 +204,7 @@ Measured on one machine (WSL2) with a release build.
 
 - Antigravity conversations are read only from SQLite `.db` files, the format the CLI uses. Other formats are skipped, and only the CLI was tested.
 - OpenCode is read from its SQLite database. Its older JSON-file storage is not read.
-- The database only grows. If you delete it, rawlog rebuilds it from the logs that still exist, which loses any history the agents have since pruned.
+- The database grows over time as logs accumulate. Run `rawlog clean` to deduplicate/prune and compact it without losing history (deleting `rawlog.db` manually loses sessions the agents have already pruned).
 
 ## License
 
