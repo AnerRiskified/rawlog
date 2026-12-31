@@ -48,8 +48,36 @@ fn wal_of(path: &Path) -> std::path::PathBuf {
     wal.into()
 }
 
+pub fn has_nonempty_wal(path: &Path) -> bool {
+    fs::metadata(wal_of(path)).is_ok_and(|m| m.len() > 0)
+}
+
 pub fn open_ro(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    conn.busy_timeout(Duration::from_secs(2))?;
+    Ok(conn)
+}
+
+/// Open a read-only SQLite file with `immutable=1` so WAL-flagged databases lacking a
+/// `-shm` file can be inspected without SQLite attempting to create `-shm` on disk.
+/// Caller must verify `!has_nonempty_wal(path)` first so uncommitted WAL frames are not skipped.
+pub fn open_ro_immutable(path: &Path) -> rusqlite::Result<Connection> {
+    let raw = path.to_string_lossy();
+    let mut uri = String::with_capacity(raw.len() + 32);
+    uri.push_str("file:");
+    for b in raw.bytes() {
+        match b {
+            b'?' => uri.push_str("%3F"),
+            b'#' => uri.push_str("%23"),
+            b'%' => uri.push_str("%25"),
+            _ => uri.push(b as char),
+        }
+    }
+    uri.push_str("?mode=ro&immutable=1");
+    let conn = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI,
+    )?;
     conn.busy_timeout(Duration::from_secs(2))?;
     Ok(conn)
 }
