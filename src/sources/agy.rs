@@ -2,9 +2,10 @@
 //! conversation under `<root>/conversations`, each step a protobuf blob. Titles and
 //! workspaces come from `conversation_summaries.db` next to it.
 
-use super::{STALE, db_age, db_sig, open_ro};
+use super::{STALE, db_age, db_sig, has_nonempty_wal, open_ro, open_ro_immutable};
 use crate::pb;
 use crate::store::{Batch, Ev, Indexer, Meta, Res, TAIL, home, strip_injected, utc_secs};
+use rusqlite::{ErrorCode, OptionalExtension};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -103,9 +104,36 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn has_steps_table(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'",
+        [],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|r| r.is_some())
+}
+
 fn parse(path: &Path, cursor: i64, stale: bool, meta: Meta) -> Res<Batch> {
-    let conn = open_ro(path)?;
     let mut b = Batch { cursor, meta, ..Batch::default() };
+    // Aborted/empty conversation DBs have 0 bytes; advance sig quietly without spamming stderr.
+    if fs::metadata(path).map_or(0, |m| m.len()) == 0 {
+        return Ok(b);
+    }
+    let mut conn = open_ro(path)?;
+    let has_steps = match has_steps_table(&conn) {
+        Ok(yes) => yes,
+        Err(rusqlite::Error::SqliteFailure(f, _))
+            if f.code == ErrorCode::ReadOnly && !has_nonempty_wal(path) =>
+        {
+            conn = open_ro_immutable(path)?;
+            has_steps_table(&conn)?
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if !has_steps {
+        return Ok(b);
+    }
     let mut stmt = conn.prepare("SELECT idx, status, step_payload FROM steps WHERE idx >= ?1 ORDER BY idx")?;
     let mut rows = stmt.query([cursor])?;
     while let Some(r) = rows.next()? {
@@ -159,5 +187,34 @@ fn step(s: &[u8], out: &mut Vec<Ev>) {
         Some(23) => push("system", None, pb::text(s, &[30, 5])),
         Some(101) => push("system", None, pb::text(s, &[114, 1])),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_handles_zero_byte_and_schemaless_dbs_quietly() {
+        let dir = std::env::temp_dir().join(format!("rawlog-agy-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+
+        // 0-byte aborted DB
+        let empty = dir.join("empty.db");
+        fs::write(&empty, b"").unwrap();
+        let b = parse(&empty, 0, true, Meta::default()).unwrap();
+        assert!(b.events.is_empty());
+
+        // WAL-flagged DB without steps table or -shm
+        let no_steps = dir.join("nosteps.db");
+        let conn = rusqlite::Connection::open(&no_steps).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = wal; CREATE TABLE other(x);").unwrap();
+        drop(conn);
+        let _ = fs::remove_file(no_steps.with_extension("db-shm"));
+        let _ = fs::remove_file(no_steps.with_extension("db-wal"));
+        let b2 = parse(&no_steps, 0, true, Meta::default()).unwrap();
+        assert!(b2.events.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
